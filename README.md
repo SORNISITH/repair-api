@@ -56,7 +56,7 @@ repairapi.Config{
 
 ## Limits
 
-- No pages yet, only the API.
+- Pages: `repair-ui`.
 - Anyone who knows a serial number sees product and warranty, not the buyer.
 - `note` is only for the shop, `message` is for the customer.
 - `+855 12 345 678` and `012 345 678` are the same phone; other countries: use the same form each time.
