@@ -21,6 +21,8 @@ err := repairs.Init()
 | `Steps` | `[]string` | `repairapi.DefaultSteps()` |
 | `TimeZone` | `*time.Location` | `time.Local` |
 | `OnChange` | `func(ctx, ticket Ticket)` | none; send an SMS or a Telegram message |
+| `Links` | `func(ctx, ticket Ticket) []Link` | none; buttons for the customer: pay, Telegram |
+| `UI` | `Frontend` | none; `repairui.New(repairui.Config{})` |
 | `Limit` | `gin.HandlerFunc` | `guardapi.Limit(6, 10)` |
 | `Admin` | `gin.HandlerFunc` | none = no admin routes |
 | `Logger` | `*slog.Logger` | `slog.Default()` |

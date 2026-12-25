@@ -49,25 +49,39 @@ type Ticket struct {
 	Price     int64  `json:"price" db:"price"`                 // cents, 0 = free
 	Agreed    int64  `json:"agreed" db:"agreed"`               // price the customer said yes to
 	Refused   bool   `json:"refused" db:"refused"`             // the customer said no to the price
+	Paid      int64  `json:"paid" db:"paid"`                   // cents the shop has received
 	Message   string `json:"message" db:"message,size=1000"`   // for the customer
 	Note      string `json:"note,omitempty" db:"note"`         // only for the shop
 	CreatedAt int64  `json:"created_at" db:"created_at,index"`
 	UpdatedAt int64  `json:"updated_at" db:"updated_at"`
 }
 
+// Link [Public]: a button for the customer, "Pay $12.50" or "News on Telegram".
+type Link struct {
+	Text string `json:"text"`
+	URL  string `json:"url"`
+}
+
+// Frontend [Interface]: mounts the pages.
+type Frontend interface {
+	Mount(router gin.IRouter, api string, steps []string) error
+}
+
 // Config [Public]: settings and dependencies.
 type Config struct {
-	Router      gin.IRouter                              // r, or nil -> no routes
-	DB          *sql.DB                                  // required
-	Dialect     string                                   // "sqlite" (default) | "postgres" | "mysql"
-	TablePrefix string                                   // "nz_repair_" (default)
-	Prefix      string                                   // "/api/repairs" (default)
-	Steps       []string                                 // repairapi.DefaultSteps() (default), the first one is for new tickets
-	TimeZone    *time.Location                           // time.Local (default), for the last day of the warranty
-	OnChange    func(ctx context.Context, ticket Ticket) // tell the customer: SMS, Telegram; runs after a new ticket, step, price or answer
-	Limit       gin.HandlerFunc                          // guardapi.Limit(6, 10) (default), for each visitor
-	Admin       gin.HandlerFunc                          // perms.Require("repairs", "manage"); nil -> no admin routes
-	Logger      *slog.Logger                             // slog.Default() (default)
+	Router      gin.IRouter                                     // r, or nil -> no routes
+	DB          *sql.DB                                         // required
+	Dialect     string                                          // "sqlite" (default) | "postgres" | "mysql"
+	TablePrefix string                                          // "nz_repair_" (default)
+	Prefix      string                                          // "/api/repairs" (default)
+	Steps       []string                                        // repairapi.DefaultSteps() (default), the first one is for new tickets
+	TimeZone    *time.Location                                  // time.Local (default), for the last day of the warranty
+	OnChange    func(ctx context.Context, ticket Ticket)        // tell the customer: SMS, Telegram; runs after a new ticket, step, price or answer
+	Links       func(ctx context.Context, ticket Ticket) []Link // buttons on the page of the customer: pay, Telegram
+	UI          Frontend                                        // repairui.New(repairui.Config{}), or nil -> no pages
+	Limit       gin.HandlerFunc                                 // guardapi.Limit(6, 10) (default), for each visitor
+	Admin       gin.HandlerFunc                                 // perms.Require("repairs", "manage"); nil -> no admin routes
+	Logger      *slog.Logger                                    // slog.Default() (default)
 }
 
 // Module [Public]: saves serial numbers and repairs.
@@ -150,7 +164,11 @@ func (m *Module) Init() error {
 		admin.POST("/units", m.handleSaveUnit)
 		admin.GET("/tickets", m.handleTickets)
 		admin.POST("/tickets", m.handleOpen)
+		admin.GET("/tickets/:code", m.handleTicket)
 		admin.PUT("/tickets/:code", m.handleChange)
+	}
+	if c.UI != nil {
+		return c.UI.Mount(c.Router, c.Prefix, c.Steps)
 	}
 	return nil
 }
@@ -261,7 +279,7 @@ func (m *Module) Open(ctx context.Context, t Ticket) (Ticket, error) {
 	if t.Product == "" {
 		return t, &Error{http.StatusBadRequest, "product is required"}
 	}
-	t.Code, t.Status, t.Agreed, t.Refused = newCode(), m.config.Steps[0], 0, false
+	t.Code, t.Status, t.Agreed, t.Paid, t.Refused = newCode(), m.config.Steps[0], 0, 0, false
 	t.CreatedAt = time.Now().UnixMilli()
 	t.UpdatedAt = t.CreatedAt
 	if err := m.tickets.Insert(ctx, t); err != nil {
@@ -280,8 +298,8 @@ func (m *Module) check(t *Ticket) error {
 	if len(digits(t.Phone)) < 5 {
 		return &Error{http.StatusBadRequest, "wrong phone"}
 	}
-	if t.Price < 0 {
-		return &Error{http.StatusBadRequest, "the price cannot be below 0"}
+	if t.Price < 0 || t.Paid < 0 {
+		return &Error{http.StatusBadRequest, "price and paid cannot be below 0"}
 	}
 	return nil
 }
@@ -321,8 +339,8 @@ func (m *Module) Change(ctx context.Context, code string, change func(t *Ticket)
 	}
 	t.UpdatedAt = max(time.Now().UnixMilli(), old.UpdatedAt+1)
 	// updated_at guards the row: two people who change it together do not lose a change.
-	n, err := m.tickets.Exec(ctx, "UPDATE {t} SET name = ?, phone = ?, problem = ?, status = ?, price = ?, agreed = ?, refused = ?, message = ?, note = ?, updated_at = ? WHERE code = ? AND updated_at = ?",
-		t.Name, t.Phone, t.Problem, t.Status, t.Price, t.Agreed, t.Refused, t.Message, t.Note, t.UpdatedAt, old.Code, old.UpdatedAt)
+	n, err := m.tickets.Exec(ctx, "UPDATE {t} SET name = ?, phone = ?, problem = ?, status = ?, price = ?, paid = ?, agreed = ?, refused = ?, message = ?, note = ?, updated_at = ? WHERE code = ? AND updated_at = ?",
+		t.Name, t.Phone, t.Problem, t.Status, t.Price, t.Paid, t.Agreed, t.Refused, t.Message, t.Note, t.UpdatedAt, old.Code, old.UpdatedAt)
 	if err != nil {
 		return old, err
 	}
@@ -330,7 +348,7 @@ func (m *Module) Change(ctx context.Context, code string, change func(t *Ticket)
 		return old, &Error{http.StatusConflict, "someone else changed it, load it again"}
 	}
 	t.Code, t.Serial, t.Product, t.Warranty, t.CreatedAt = old.Code, old.Serial, old.Product, old.Warranty, old.CreatedAt
-	if t.Status != old.Status || t.Price != old.Price || t.Message != old.Message || t.Refused != old.Refused || t.Agreed != old.Agreed {
+	if t.Status != old.Status || t.Price != old.Price || t.Paid != old.Paid || t.Message != old.Message || t.Refused != old.Refused || t.Agreed != old.Agreed {
 		m.changed(ctx, t)
 	}
 	return t, nil
@@ -428,7 +446,11 @@ func (m *Module) handleTrack(c *gin.Context) {
 	var in struct{ Code, Phone string }
 	if body(c, &in) {
 		t, err := m.Track(c.Request.Context(), in.Code, in.Phone)
-		m.answer(c, gin.H{"ticket": t, "steps": m.config.Steps}, err)
+		links := []Link{}
+		if err == nil && m.config.Links != nil {
+			links = append(links, m.config.Links(c.Request.Context(), t)...)
+		}
+		m.answer(c, gin.H{"ticket": t, "steps": m.config.Steps, "links": links}, err)
 	}
 }
 
@@ -468,6 +490,12 @@ func (m *Module) handleTickets(c *gin.Context) {
 	m.answer(c, tickets, err)
 }
 
+// handleTicket [Route]: GET /api/repairs/admin/tickets/:code
+func (m *Module) handleTicket(c *gin.Context) {
+	t, err := m.Ticket(c.Request.Context(), c.Param("code"))
+	m.answer(c, t, err)
+}
+
 // handleOpen [Route]: POST /api/repairs/admin/tickets
 func (m *Module) handleOpen(c *gin.Context) {
 	var t Ticket
@@ -481,7 +509,7 @@ func (m *Module) handleOpen(c *gin.Context) {
 func (m *Module) handleChange(c *gin.Context) {
 	var in struct {
 		Status, Message, Note *string
-		Price                 *int64
+		Price, Paid           *int64
 	}
 	if !body(c, &in) {
 		return
@@ -494,6 +522,9 @@ func (m *Module) handleChange(c *gin.Context) {
 		}
 		if in.Price != nil {
 			t.Price = *in.Price
+		}
+		if in.Paid != nil {
+			t.Paid = *in.Paid
 		}
 		return nil
 	})

@@ -175,3 +175,29 @@ func env(name, fallback string) string {
 	}
 	return fallback
 }
+
+func TestLinksAndPaid(t *testing.T) {
+	eachDatabase(t, func(t *testing.T, db *sql.DB, dialect, prefix string) {
+		m := New(Config{DB: db, Dialect: dialect, TablePrefix: prefix, Links: func(_ context.Context, k Ticket) []Link { return []Link{{"Pay " + k.Code, "/pay"}} }})
+		r := gin.New()
+		m.config.Router, m.config.Admin = r, func(*gin.Context) {}
+		if err := m.Init(); err != nil {
+			t.Fatal(err)
+		}
+		k, err := m.Open(t.Context(), Ticket{Product: "Phone", Name: "Ann", Phone: "012345678", Problem: "dead", Price: 500, Paid: 99})
+		if err != nil || k.Paid != 0 {
+			t.Fatal(k, err)
+		}
+		if k, err = m.Change(t.Context(), k.Code, func(k *Ticket) error { k.Paid = 500; return nil }); err != nil || k.Paid != 500 {
+			t.Error(k, err)
+		}
+		if k, err = m.Ticket(t.Context(), k.Code); err != nil || k.Paid != 500 {
+			t.Error("not saved: ", k, err)
+		}
+		q := httptest.NewRequest("POST", "/api/repairs/track", strings.NewReader(`{"code":"`+k.Code+`","phone":"012345678"}`))
+		w := httptest.NewRecorder()
+		if r.ServeHTTP(w, q); !strings.Contains(w.Body.String(), `"links":[{"text":"Pay `+k.Code) {
+			t.Error(w.Body)
+		}
+	})
+}
