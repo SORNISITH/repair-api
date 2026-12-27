@@ -9,7 +9,6 @@ package repairapi
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -22,6 +21,7 @@ import (
 
 	dbtable "github.com/SORNISITH/db-table"
 	guardapi "github.com/SORNISITH/guard-api"
+	"github.com/SORNISITH/kit"
 	"github.com/gin-gonic/gin"
 )
 
@@ -236,17 +236,6 @@ func one[T any](rows []T, err error) (T, error) {
 	return row, err
 }
 
-// newCode [Private]: returns a code that is easy to read, "K7QF-29XM".
-func newCode() string {
-	const letters = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789" // 32, without I O 0 1
-	random := make([]byte, 8)
-	_, _ = rand.Read(random)
-	for i := range random {
-		random[i] = letters[random[i]%32]
-	}
-	return string(random[:4]) + "-" + string(random[4:])
-}
-
 // digits [Private]: keeps the numbers of a phone without the country, "+855 12 345" and "012 345" are the same.
 func digits(phone string) string {
 	only := strings.Map(func(r rune) rune {
@@ -279,7 +268,7 @@ func (m *Module) Open(ctx context.Context, t Ticket) (Ticket, error) {
 	if t.Product == "" {
 		return t, &Error{http.StatusBadRequest, "product is required"}
 	}
-	t.Code, t.Status, t.Agreed, t.Paid, t.Refused = newCode(), m.config.Steps[0], 0, 0, false
+	t.Code, t.Status, t.Agreed, t.Paid, t.Refused = kit.Code(), m.config.Steps[0], 0, 0, false
 	t.CreatedAt = time.Now().UnixMilli()
 	t.UpdatedAt = t.CreatedAt
 	if err := m.tickets.Insert(ctx, t); err != nil {
@@ -398,12 +387,12 @@ func (m *Module) changed(ctx context.Context, t Ticket) {
 
 // clean [Private]: removes spaces around the text and letters that databases refuse, and checks its length.
 func clean(name string, text *string, size int, required bool) error {
-	*text = strings.TrimSpace(strings.ReplaceAll(strings.ToValidUTF8(*text, ""), "\x00", ""))
+	var err error
+	if *text, err = kit.Text(*text, size); err != nil {
+		return &Error{http.StatusBadRequest, name + ": " + err.Error()}
+	}
 	if required && *text == "" {
 		return &Error{http.StatusBadRequest, name + " is required"}
-	}
-	if len([]rune(*text)) > size {
-		return &Error{http.StatusBadRequest, fmt.Sprintf("%s: %d characters at most", name, size)}
 	}
 	return nil
 }
