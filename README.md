@@ -1,5 +1,7 @@
 # repair-api: Warranty and repairs for a shop
 
+**[Example](https://sornisith.github.io/example/repair-api)**
+
 Save the serial numbers you sell, let customers check their warranty, and show them the state of a repair with a code and their phone number. Works with SQLite, PostgreSQL and MySQL.
 
 ## Configuration
