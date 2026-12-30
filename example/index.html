@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>repair-api example</title>
+<style>
+body{margin:0;padding:1rem;font:16px/1.5 var(--nz-font,system-ui,sans-serif);background:var(--nz-bg,#f2f2f2);color:var(--nz-text,#222)}
+main{max-width:46rem;margin:auto;display:grid;gap:1rem}
+.bar{display:flex;justify-content:flex-end}
+.card{background:var(--nz-panel,#fff);border:var(--nz-border,1px solid #ccc);border-radius:var(--nz-round,0);padding:1rem;box-shadow:var(--nz-shadow,none)}
+button,input{font:inherit;padding:.4rem .6rem;margin:.15rem;border:1px solid var(--nz-line,#ccc);background:var(--nz-panel,#fff);color:var(--nz-text,#222);border-radius:var(--nz-round,0)}
+button{background:var(--nz-primary,#1f5fa8);color:var(--nz-on-primary,#fff);border-color:var(--nz-primary,#1f5fa8);cursor:pointer}
+pre{white-space:pre-wrap}
+</style>
+</head>
+<body>
+<main>
+<div class="bar">
+  <label>Theme <select onchange="location='/?theme='+this.value"><option value="">Default</option>{{range .Themes}}<option value="{{.Name}}" {{if eq .Name $.Theme.Name}}selected{{end}}>{{.Name}}</option>{{end}}</select></label>
+</div>
+<h1>repair-api</h1>
+<p>A seeded unit and repair: check the warranty, follow the repair and answer the price.</p>
+<div class="card">
+  <h2>Warranty</h2>
+  <input id="serial" value="{{.Serial}}"> <button type="button" onclick="warranty()">Check warranty</button>
+</div>
+<div class="card">
+  <h2>Repair</h2>
+  <p><input id="code" value="{{.Code}}"> <input id="phone" value="{{.Phone}}"></p>
+  <p>
+    <button type="button" onclick="track()">Track repair</button>
+    <button type="button" onclick="answer(true)">Say yes to price</button>
+    <button type="button" onclick="answer(false)">Say no</button>
+  </p>
+  <pre id="out"></pre>
+</div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id)
+let price = 0
+const show = (status, data) => { $('out').textContent = status + '\n' + JSON.stringify(data, null, 2) }
+async function warranty() {
+  const res = await fetch('/api/repairs/warranty/' + encodeURIComponent($('serial').value.trim()))
+  show(res.status, await res.json())
+}
+async function track() {
+  const res = await fetch('/api/repairs/track', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: $('code').value.trim(), phone: $('phone').value }) })
+  const data = await res.json()
+  if (res.ok) price = data.ticket.price
+  show(res.status, data)
+}
+async function answer(yes) {
+  const res = await fetch('/api/repairs/answer', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: $('code').value.trim(), phone: $('phone').value, price, yes }) })
+  show(res.status, await res.json())
+}
+track()
+</script>
+</body>
+</html>
